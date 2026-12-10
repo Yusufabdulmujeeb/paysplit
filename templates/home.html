@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>PaySplit</title>
+</head>
+<body>
+    {% for message in get_flashed_messages() %}
+        <p>{{ message }}</p>
+    {% endfor %}
+    <h1>Welcome to PaySplit, {{ name }}!</h1>
+    <p>Your salary, shared automatically.</p>
+</body>
+</html>
