@@ -10,6 +10,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-later")
 database_url = os.environ.get("DATABASE_URL", "").strip().strip("'\"")
+if not database_url:
+    database_url = "sqlite:///paysplit.db"
 if database_url.startswith("postgres://"):
     database_url = database_url.replace("postgres://", "postgresql+psycopg://", 1)
 elif database_url.startswith("postgresql://"):
