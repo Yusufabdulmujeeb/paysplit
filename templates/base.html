@@ -11,12 +11,12 @@
   {% if session.get('user_id') %}
   <header class="topnav">
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark"></span> Paysplit</a>
-    <nav class="navlinks" aria-label="Main">
-      <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Dashboard</a>
-      <a href="#">Transactions</a>
-      <a href="{{ url_for('destinations') }}" class="{{ 'active' if request.endpoint in ('destinations', 'wallet_new', 'beneficiaries', 'beneficiary_new') }}"
-      <a href="#">Split Rules</a>
-    </nav>
+  <nav class="navlinks" aria-label="Main">
+    <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Dashboard</a>
+    <a href="#">Transactions</a>
+    <a href="{{ url_for('destinations') }}" class="{{ 'active' if request.endpoint in ('destinations', 'wallet_new', 'beneficiaries', 'beneficiary_new') }}">Destination</a>
+    <a href="#">Split Rules</a>
+  </nav>
     <div class="navright">
       <span class="userchip">{{ user.name if user else '' }}</span>
       <a href="{{ url_for('logout') }}">Log out</a>
