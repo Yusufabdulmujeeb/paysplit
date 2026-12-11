@@ -171,7 +171,9 @@ with app.app_context():
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if "user_id" not in session:
+        user_id = session.get("user_id")
+        if user_id is None or db.session.get(User, user_id) is None:
+            session.clear()
             flash("Please log in first.")
             return redirect(url_for("login"))
         return view(*args, **kwargs)
@@ -391,6 +393,11 @@ def beneficiary_new():
 
     return render_template("beneficiary_new.html", user=user, banks=banks,
                            categories=BENEFICIARY_CATEGORIES, form=form, resolved=resolved)
+
+@app.route("/health")
+def health():
+    return {"status": "ok",
+            "paystack_configured": bool(os.environ.get("PAYSTACK_SECRET_KEY"))}
 
 
 if __name__ == "__main__":
