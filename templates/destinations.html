@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Destinations - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <div class="page-head">
+    <div><h1>Destinations</h1><span class="muted">Dashboard / Destinations</span></div>
+    <a class="btn" href="{{ url_for('wallet_new') }}">+ Create Wallet</a>
+  </div>
+
+  {% if cards %}
+  <div class="cards">
+    {% for c in cards %}
+    <article class="wcard {{ c.wallet.color }}">
+      <div class="wcard-top">
+        <div><strong>{{ c.wallet.name }}</strong><br><small class="muted">{{ c.wallet.category }}</small></div>
+        <span class="amount">{{ c.balance | naira }}</span>
+      </div>
+      {% if c.wallet.target_kobo %}
+        <small>Target: {{ c.wallet.target_kobo | naira }} &middot; {{ c.progress }}%</small>
+        <div class="bar" role="progressbar" aria-valuenow="{{ c.progress }}" aria-valuemin="0" aria-valuemax="100">
+          <div class="bar-fill" style="width: {{ c.progress }}%"></div>
+        </div>
+      {% endif %}
+      <small class="muted">Created: {{ c.wallet.created_at.strftime('%b %d %Y') }}</small>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><strong>No wallet yet</strong>You have no wallet to display yet. Create a wallet.<br><br>
+    <a class="btn" href="{{ url_for('wallet_new') }}">Create Wallet</a></div>
+  {% endif %}
+</main>
+{% endblock %}

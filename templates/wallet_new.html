@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Create Wallet - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <form method="POST" class="form-card">
+    <h1>Create First Wallet</h1>
+
+    <div class="field">
+      <label for="name">Wallet name</label>
+      <input id="name" name="name" placeholder="e.g Children school fees" required>
+    </div>
+    <div class="field">
+      <label for="category">Category</label>
+      <select id="category" name="category">
+        {% for cat in categories %}<option>{{ cat }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="target">Budget target amount (₦)</label>
+      <input id="target" name="target" inputmode="decimal" placeholder="e.g 1,500,000">
+      <label><input type="checkbox" name="no_target"> No targeted amount</label>
+    </div>
+    <div class="field">
+      <label for="color">Accent colour</label>
+      <select id="color" name="color">
+        {% for c in colors %}<option>{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <button class="btn" type="submit">Save Wallet</button>
+  </form>
+</main>
+{% endblock %}

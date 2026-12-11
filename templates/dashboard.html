@@ -1,11 +1,38 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Dashboard - PaySplit</title>
-</head>
-<body>
-    <h1>Hello, {{ user.name }}</h1>
-    <p>KYC status: {{ user.kyc_status }}</p>
-    <a href="{{ url_for('logout') }}">Log out</a>
-</body>
-</html>
+
+
+{% extends "base.html" %}
+{% block title %}Dashboard - Paysplit{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>{{ greeting }}, {{ user.name.split()[0] }}!</h1>
+    <p>{{ today }}</p>
+  </div>
+  <a class="btn" href="#">+ Create Wallet</a>
+</section>
+
+{% if user.kyc_status != 'approved' %}
+<section class="banner">
+  <div>
+    <strong>Complete Onboarding</strong><br>
+    <span class="muted">Verify your account to unlock splitting and get a dedicated account number</span>
+  </div>
+  <a class="btn" href="#">Complete Onboarding</a>
+</section>
+{% endif %}
+
+<section class="summary">
+  <div>
+    <span>Salary Account Balance</span>
+    <div class="balance">{{ balance | naira }}</div>
+  </div>
+  <div class="kpi"><span>Split Allocation</span><div class="balance">₦0.00</div><small>No set rule</small></div>
+  <div class="kpi"><span>Total in Wallets</span><div class="balance">₦0.00</div><small>No wallet created</small></div>
+  <div class="kpi"><span>Expected Next Split Run</span><div class="balance">-</div><small>Fund status: Unavailable</small></div>
+</section>
+
+<section class="panel">
+  <h2>Recent Activity &amp; Splits</h2>
+  <div class="empty"><strong>No activity yet</strong>Activities will be displayed here.</div>
+</section>
+{% endblock %}

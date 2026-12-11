@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Paysplit{% endblock %}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  {% if session.get('user_id') %}
+  <header class="topnav">
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="brand-mark"></span> Paysplit</a>
+    <nav class="navlinks" aria-label="Main">
+      <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Dashboard</a>
+      <a href="#">Transactions</a>
+      <a href="{{ url_for('destinations') }}" class="{{ 'active' if request.endpoint in ('destinations', 'wallet_new') }}">Destination</a>
+      <a href="#">Split Rules</a>
+    </nav>
+    <div class="navright">
+      <span class="userchip">{{ user.name if user else '' }}</span>
+      <a href="{{ url_for('logout') }}">Log out</a>
+    </div>
+  </header>
+  {% endif %}
+
+  {% for message in get_flashed_messages() %}
+    <p class="flash" role="alert">{{ message }}</p>
+  {% endfor %}
+
+  {% block content %}{% endblock %}
+</body>
+</html>
