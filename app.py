@@ -1,11 +1,13 @@
 import os
 
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from datetime import datetime
 from flask import Flask, render_template, request, redirect, url_for, flash, session
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
-
+from dotenv import load_dotenv
+load_dotenv()
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-later")
@@ -47,7 +49,7 @@ class Rule(db.Model):
     beneficiary_id = db.Column(db.Integer, db.ForeignKey("beneficiaries.id"))
     label = db.Column(db.String(100), nullable=False)
     rule_type = db.Column(db.String(10), nullable=False)   # "percent" or "fixed"
-    value = db.Column(db.Integer, nullable=False)          # 10 (percent) or kobo (fixed)
+    value = db.Column(db.BigInteger, nullable=False)         # 10 (percent) or kobo (fixed)
     priority = db.Column(db.Integer, default=1)
     is_active = db.Column(db.Boolean, default=True)
 
@@ -57,12 +59,101 @@ class Transaction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     rule_id = db.Column(db.Integer, db.ForeignKey("rules.id"))
-    amount_kobo = db.Column(db.Integer, nullable=False)
+    amount_kobo = db.Column(db.BigInteger, nullable=False)
     status = db.Column(db.String(20), default="pending")
     reference = db.Column(db.String(64), unique=True, nullable=False)
     description = db.Column(db.String(200))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+
+class LedgerAccount(db.Model):
+    __tablename__ = "ledger_accounts"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"))  # empty = system account
+    kind = db.Column(db.String(20), nullable=False)  # salary, wallet, external_in, external_out
+    name = db.Column(db.String(100), nullable=False)
+
+
+class Journal(db.Model):
+    __tablename__ = "journals"
+    id = db.Column(db.Integer, primary_key=True)
+    reference = db.Column(db.String(64), unique=True, nullable=False)
+    kind = db.Column(db.String(30), nullable=False)
+    description = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class LedgerEntry(db.Model):
+    __tablename__ = "ledger_entries"
+    id = db.Column(db.Integer, primary_key=True)
+    journal_id = db.Column(db.Integer, db.ForeignKey("journals.id"), nullable=False)
+    account_id = db.Column(db.Integer, db.ForeignKey("ledger_accounts.id"), nullable=False)
+    amount_kobo = db.Column(db.BigInteger, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class Wallet(db.Model):
+    __tablename__ = "wallets"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    ledger_account_id = db.Column(db.Integer, db.ForeignKey("ledger_accounts.id"), nullable=False)
+    name = db.Column(db.String(100), nullable=False)
+    category = db.Column(db.String(30), nullable=False)
+    target_kobo = db.Column(db.BigInteger)
+    color = db.Column(db.String(10), default="blue")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+def get_system_account(kind):
+    account = LedgerAccount.query.filter_by(kind=kind, user_id=None).first()
+    if account is None:
+        account = LedgerAccount(kind=kind, name=kind.replace("_", " ").title())
+        db.session.add(account)
+        db.session.flush()
+    return account
+
+
+def get_salary_account(user_id):
+    account = LedgerAccount.query.filter_by(user_id=user_id, kind="salary").first()
+    if account is None:
+        account = LedgerAccount(user_id=user_id, kind="salary", name="Salary account")
+        db.session.add(account)
+        db.session.flush()
+    return account
+
+
+def post_journal(reference, kind, description, lines):
+    if len(lines) < 2:
+        raise ValueError("A journal needs at least two lines.")
+
+    total = 0
+    for account_id, amount in lines:
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount == 0:
+            raise ValueError("Amounts must be non-zero whole numbers (kobo).")
+        total += amount
+
+    if total != 0:
+        raise ValueError(f"Journal does not balance: off by {total} kobo.")
+
+    journal = Journal(reference=reference, kind=kind, description=description)
+    db.session.add(journal)
+    db.session.flush()
+
+    for account_id, amount in lines:
+        db.session.add(
+            LedgerEntry(journal_id=journal.id, account_id=account_id, amount_kobo=amount)
+        )
+    db.session.flush()
+    return journal
+
+
+def get_balance(account_id):
+    total = (
+        db.session.query(db.func.coalesce(db.func.sum(LedgerEntry.amount_kobo), 0))
+        .filter(LedgerEntry.account_id == account_id)
+        .scalar()
+    )
+    return int(total)
 
 
 with app.app_context():
@@ -78,9 +169,18 @@ def login_required(view):
     return wrapped
 
 
+
+@app.template_filter("naira")
+def naira(kobo):
+    sign = "-" if kobo < 0 else ""
+    whole, cents = divmod(abs(kobo), 100)
+    return f"{sign}₦{whole:,}.{cents:02d}"
+
 @app.route("/")
 def home():
-    return render_template("home.html", name="Abdulmujeeb")
+    if "user_id" in session:
+        return redirect(url_for("dashboard"))
+    return redirect(url_for("login"))
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -103,6 +203,8 @@ def register():
             password_hash=generate_password_hash(password),
         )
         db.session.add(user)
+        db.session.flush()
+        get_salary_account(user.id)
         db.session.commit()
 
         flash("Account created! Please log in.")
@@ -136,12 +238,85 @@ def logout():
     return redirect(url_for("login"))
 
 
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
     user = db.session.get(User, session["user_id"])
-    return render_template("dashboard.html", user=user)
+    salary = get_salary_account(user.id)
+    db.session.commit()
+    balance = get_balance(salary.id)
 
+    now = datetime.utcnow()
+    hour = (now.hour + 1) % 24  # Lagos is UTC+1
+    greeting = "Good Morning" if hour < 12 else "Good Afternoon" if hour < 17 else "Good Evening"
+    return render_template("dashboard.html", user=user, balance=balance, greeting=greeting, today=now.strftime("%A, %B %d, %Y"))
+
+
+
+WALLET_CATEGORIES = ["Savings", "Emergency", "Rent", "Bills", "Education", "Travel", "Investment", "Other"]
+WALLET_COLORS = ["green", "orange", "purple", "blue"]
+
+
+def current_user():
+    return db.session.get(User, session["user_id"])
+
+
+def naira_to_kobo(text):
+    try:
+        value = Decimal(text.replace(",", "").strip())
+    except InvalidOperation:
+        raise ValueError("Enter a valid amount.")
+    if value <= 0 or value.as_tuple().exponent < -2:
+        raise ValueError("Amount must be positive with at most 2 decimal places.")
+    return int(value * 100)
+
+
+@app.route("/destinations")
+@login_required
+def destinations():
+    user = current_user()
+    wallets = Wallet.query.filter_by(user_id=user.id).order_by(Wallet.created_at).all()
+    cards = []
+    for w in wallets:
+        balance = get_balance(w.ledger_account_id)
+        progress = min(100, balance * 100 // w.target_kobo) if w.target_kobo else None
+        cards.append({"wallet": w, "balance": balance, "progress": progress})
+    return render_template("destinations.html", user=user, cards=cards)
+
+
+@app.route("/wallets/new", methods=["GET", "POST"])
+@login_required
+def wallet_new():
+    user = current_user()
+    if request.method == "POST":
+        name = request.form["name"].strip()
+        category = request.form["category"]
+        color = request.form.get("color", "blue")
+        no_target = request.form.get("no_target") == "on"
+        target = None
+        try:
+            if not name:
+                raise ValueError("Give the wallet a name.")
+            if category not in WALLET_CATEGORIES:
+                raise ValueError("Pick a category.")
+            if color not in WALLET_COLORS:
+                color = "blue"
+            if not no_target:
+                target = naira_to_kobo(request.form["target"])
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("wallet_new"))
+
+        account = LedgerAccount(user_id=user.id, kind="wallet", name=name)
+        db.session.add(account)
+        db.session.flush()
+        db.session.add(Wallet(user_id=user.id, ledger_account_id=account.id, name=name, category=category, target_kobo=target, color=color))
+        db.session.commit()
+        flash("Wallet created.")
+        return redirect(url_for("destinations"))
+
+    return render_template("wallet_new.html", user=user, categories=WALLET_CATEGORIES, colors=WALLET_COLORS)
 
 if __name__ == "__main__":
     app.run(debug=True)
