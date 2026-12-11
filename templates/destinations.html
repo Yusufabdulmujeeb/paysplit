@@ -7,6 +7,11 @@
     <a class="btn" href="{{ url_for('wallet_new') }}">+ Create Wallet</a>
   </div>
 
+    <div class="tabs">
+    <a href="{{ url_for('destinations') }}" class="on">Wallets</a>
+    <a href="{{ url_for('beneficiaries') }}">Beneficiary</a>
+  </div>
+
   {% if cards %}
   <div class="cards">
     {% for c in cards %}

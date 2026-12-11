@@ -14,7 +14,7 @@
     <nav class="navlinks" aria-label="Main">
       <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">Dashboard</a>
       <a href="#">Transactions</a>
-      <a href="{{ url_for('destinations') }}" class="{{ 'active' if request.endpoint in ('destinations', 'wallet_new') }}">Destination</a>
+      <a href="{{ url_for('destinations') }}" class="{{ 'active' if request.endpoint in ('destinations', 'wallet_new', 'beneficiaries', 'beneficiary_new') }}"
       <a href="#">Split Rules</a>
     </nav>
     <div class="navright">

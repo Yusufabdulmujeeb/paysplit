@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Add Beneficiary - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <form method="POST" class="form-card">
+    <h1>Create Recipient</h1>
+
+    <div class="field">
+      <label for="bank_code">Bank name</label>
+      <select id="bank_code" name="bank_code" required>
+        <option value="">Select bank</option>
+        {% for b in banks %}
+          <option value="{{ b.code }}" {{ 'selected' if b.code == form.bank_code }}>{{ b.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="account_number">Account number (10 digits)</label>
+      <input id="account_number" name="account_number" inputmode="numeric" maxlength="10"
+             value="{{ form.account_number }}" required>
+    </div>
+
+    {% if resolved %}
+      <p class="ok" role="status">&#10003; {{ resolved }}</p>
+      <input type="hidden" name="confirmed_name" value="{{ resolved }}">
+    {% endif %}
+
+    <div class="field">
+      <label for="category">Category</label>
+      <select id="category" name="category" required>
+        <option value="">Select category</option>
+        {% for c in categories %}
+          <option {{ 'selected' if c == form.category }}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="narration">Payment narration (optional)</label>
+      <input id="narration" name="narration" maxlength="100" value="{{ form.narration }}" placeholder="e.g. payment for rent">
+    </div>
+
+    {% if resolved %}
+      <button class="btn" type="submit" name="action" value="save">Confirm and save</button>
+      <button class="btn outline" type="submit" name="action" value="lookup">Verify again</button>
+    {% else %}
+      <button class="btn" type="submit" name="action" value="lookup">Verify account</button>
+    {% endif %}
+  </form>
+</main>
+{% endblock %}

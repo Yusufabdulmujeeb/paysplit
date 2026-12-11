@@ -1,5 +1,6 @@
 import os
 
+import paystack
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from datetime import datetime
@@ -34,12 +35,20 @@ class User(db.Model):
 
 class Beneficiary(db.Model):
     __tablename__ = "beneficiaries"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "bank_code", "account_number",
+                            name="uq_beneficiary_account"),
+    )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
-    name = db.Column(db.String(100), nullable=False)
-    relationship = db.Column(db.String(50))
+    name = db.Column(db.String(150), nullable=False)      # name returned by the bank
+    category = db.Column(db.String(30), nullable=False)
+    bank_name = db.Column(db.String(100), nullable=False)
     bank_code = db.Column(db.String(10), nullable=False)
     account_number = db.Column(db.String(10), nullable=False)
+    narration = db.Column(db.String(100))
+    recipient_code = db.Column(db.String(50))             # Paystack's id for this account
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class Rule(db.Model):
@@ -168,7 +177,12 @@ def login_required(view):
         return view(*args, **kwargs)
     return wrapped
 
+BENEFICIARY_CATEGORIES = ["Family", "Personal", "Rent", "Utilities", "Education", "Bills", "Other"]
 
+
+@app.template_filter("mask")
+def mask(account_number):
+    return "*****" + account_number[-4:]
 
 @app.template_filter("naira")
 def naira(kobo):
@@ -317,6 +331,67 @@ def wallet_new():
         return redirect(url_for("destinations"))
 
     return render_template("wallet_new.html", user=user, categories=WALLET_CATEGORIES, colors=WALLET_COLORS)
+
+
+@app.route("/beneficiaries")
+@login_required
+def beneficiaries():
+    user = current_user()
+    items = (Beneficiary.query.filter_by(user_id=user.id)
+             .order_by(Beneficiary.created_at.desc()).all())
+    return render_template("beneficiaries.html", user=user, items=items)
+
+
+@app.route("/beneficiaries/new", methods=["GET", "POST"])
+@login_required
+def beneficiary_new():
+    user = current_user()
+    try:
+        banks = paystack.list_banks()
+    except paystack.PaystackError as error:
+        flash(str(error))
+        return redirect(url_for("beneficiaries"))
+
+    form = {"bank_code": "", "account_number": "", "category": "", "narration": ""}
+    resolved = None
+
+    if request.method == "POST":
+        form = {key: request.form.get(key, "").strip() for key in form}
+        bank = next((b for b in banks if b["code"] == form["bank_code"]), None)
+        try:
+            if bank is None:
+                raise ValueError("Choose a bank.")
+            if not (form["account_number"].isdigit() and len(form["account_number"]) == 10):
+                raise ValueError("Account number must be exactly 10 digits.")
+            if form["category"] not in BENEFICIARY_CATEGORIES:
+                raise ValueError("Pick a category.")
+            if len(form["narration"]) > 100:
+                raise ValueError("Narration is too long (100 characters max).")
+            if Beneficiary.query.filter_by(user_id=user.id, bank_code=bank["code"],
+                                           account_number=form["account_number"]).first():
+                raise ValueError("You already saved this account.")
+
+            resolved = paystack.resolve_account(form["account_number"], bank["code"])
+
+            if request.form.get("action") == "save":
+                if request.form.get("confirmed_name") != resolved:
+                    raise ValueError("Account details changed. Please verify again.")
+                code = paystack.create_recipient(resolved, form["account_number"], bank["code"])
+                db.session.add(Beneficiary(
+                    user_id=user.id, name=resolved, category=form["category"],
+                    bank_name=bank["name"], bank_code=bank["code"],
+                    account_number=form["account_number"],
+                    narration=form["narration"] or None, recipient_code=code))
+                db.session.commit()
+                flash(f"Beneficiary saved: {resolved}")
+                return redirect(url_for("beneficiaries"))
+        except (ValueError, paystack.PaystackError) as error:
+            flash(str(error))
+            resolved = None
+
+    return render_template("beneficiary_new.html", user=user, banks=banks,
+                           categories=BENEFICIARY_CATEGORIES, form=form, resolved=resolved)
+
 
 if __name__ == "__main__":
     app.run(debug=True)
