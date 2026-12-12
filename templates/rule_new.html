@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}New Rule - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  {% if not wallets and not bens %}
+    <div class="empty"><strong>No destinations yet</strong>Create a wallet or beneficiary first.<br><br>
+      <a class="btn" href="{{ url_for('wallet_new') }}">Create Wallet</a></div>
+  {% else %}
+  <form method="POST" class="form-card">
+    <h1>Create Split Rule</h1>
+    <div class="field"><label for="label">Rule name</label>
+      <input id="label" name="label" placeholder="e.g Payment for rent" required></div>
+    <div class="field"><label for="destination">Destination</label>
+      <select id="destination" name="destination" required>
+        <option value="">Select destination</option>
+        {% if wallets %}<optgroup label="Wallets">{% for w in wallets %}<option value="w:{{ w.id }}">{{ w.name }}</option>{% endfor %}</optgroup>{% endif %}
+        {% if bens %}<optgroup label="Beneficiaries">{% for b in bens %}<option value="b:{{ b.id }}">{{ b.name }} ({{ b.bank_name }})</option>{% endfor %}</optgroup>{% endif %}
+      </select></div>
+    <div class="field"><label for="method">Allocation method</label>
+      <select id="method" name="method"><option value="fixed">Fixed amount (₦)</option><option value="percent">Percentage (%)</option></select></div>
+    <div class="field"><label for="value">Value</label>
+      <input id="value" name="value" inputmode="decimal" placeholder="e.g 30,000 or 10" required></div>
+    <div class="field"><label for="priority">Priority (1 is first)</label>
+      <input id="priority" name="priority" type="number" min="1" max="10" value="1" required></div>
+    <button class="btn" type="submit">Save Rule</button>
+  </form>
+  {% endif %}
+</main>
+{% endblock %}

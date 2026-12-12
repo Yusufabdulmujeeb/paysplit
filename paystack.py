@@ -53,3 +53,11 @@ def create_recipient(name, account_number, bank_code):
                        "account_number": account_number,
                        "bank_code": bank_code, "currency": "NGN"})
     return data["recipient_code"]
+
+
+def send_transfer(amount_kobo, recipient_code, reference, reason):
+    data = _call("POST", "/transfer",
+                 json={"source": "balance", "amount": amount_kobo,
+                       "recipient": recipient_code, "reference": reference,
+                       "reason": reason[:100]})
+    return data.get("status", "pending")

@@ -1,3 +1,9 @@
+import csv
+import io
+import uuid
+import engine
+import dojah
+from flask import Flask, render_template, request, redirect, url_for, flash, session, Response
 import os
 
 import paystack
@@ -13,6 +19,11 @@ load_dotenv()
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-later")
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RENDER"))
+
+
 database_url = os.environ.get("DATABASE_URL", "").strip().strip("'\"")
 if not database_url:
     database_url = "sqlite:///paysplit.db"
@@ -32,6 +43,8 @@ class User(db.Model):
     email = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     kyc_status = db.Column(db.String(20), default="not_started")
+    kyc_last4 = db.Column(db.String(4))
+    kyc_name = db.Column(db.String(150))
 
 
 class Beneficiary(db.Model):
@@ -57,6 +70,7 @@ class Rule(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     beneficiary_id = db.Column(db.Integer, db.ForeignKey("beneficiaries.id"))
+    wallet_id = db.Column(db.Integer, db.ForeignKey("wallets.id"))
     label = db.Column(db.String(100), nullable=False)
     rule_type = db.Column(db.String(10), nullable=False)   # "percent" or "fixed"
     value = db.Column(db.BigInteger, nullable=False)         # 10 (percent) or kobo (fixed)
@@ -114,6 +128,41 @@ class Wallet(db.Model):
     color = db.Column(db.String(10), default="blue")
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+
+class SalaryPayment(db.Model):
+    __tablename__ = "salary_payments"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    amount_kobo = db.Column(db.BigInteger, nullable=False)
+    reference = db.Column(db.String(64), unique=True, nullable=False)
+    source = db.Column(db.String(20), default="simulated")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SplitExecution(db.Model):
+    __tablename__ = "split_executions"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    salary_payment_id = db.Column(db.Integer, db.ForeignKey("salary_payments.id"),
+                                  unique=True, nullable=False)
+    trigger = db.Column(db.String(10), nullable=False)
+    status = db.Column(db.String(30), nullable=False)
+    allocated_kobo = db.Column(db.BigInteger, default=0)
+    remaining_kobo = db.Column(db.BigInteger, default=0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    items = db.relationship("ExecutionItem", order_by="ExecutionItem.id")
+
+
+class ExecutionItem(db.Model):
+    __tablename__ = "execution_items"
+    id = db.Column(db.Integer, primary_key=True)
+    execution_id = db.Column(db.Integer, db.ForeignKey("split_executions.id"), nullable=False)
+    rule_label = db.Column(db.String(100))
+    destination = db.Column(db.String(160))
+    requested_kobo = db.Column(db.BigInteger, default=0)
+    allocated_kobo = db.Column(db.BigInteger, default=0)
+    status = db.Column(db.String(30))
+    reason = db.Column(db.String(100))
 
 def get_system_account(kind):
     account = LedgerAccount.query.filter_by(kind=kind, user_id=None).first()
@@ -405,6 +454,275 @@ def health():
         "dojah_configured": bool(os.environ.get("DOJAH_SECRET_KEY")
                                  and os.environ.get("DOJAH_APP_ID")),
     }
+
+
+def rule_destination(rule):
+    if rule.wallet_id:
+        wallet = db.session.get(Wallet, rule.wallet_id)
+        return ("Wallet", wallet.name if wallet else "Deleted wallet")
+    ben = db.session.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
+    return ("Beneficiary", ben.name if ben else "Deleted beneficiary")
+
+
+def run_split(user, payment, trigger):
+    if user.kyc_status != "approved":
+        raise ValueError("Complete KYC before money can be split or sent.")
+    if SplitExecution.query.filter_by(salary_payment_id=payment.id).first():
+        raise ValueError("This salary has already been split.")
+
+    active = Rule.query.filter_by(user_id=user.id, is_active=True).all()
+    plan = engine.calculate_split(payment.amount_kobo, [
+        {"id": r.id, "rule_type": r.rule_type, "value": r.value, "priority": r.priority}
+        for r in active])
+    by_id = {r.id: r for r in active}
+    salary_account = get_salary_account(user.id)
+
+    execution = SplitExecution(user_id=user.id, salary_payment_id=payment.id,
+                               trigger=trigger, status=plan["status"])
+    db.session.add(execution)
+    db.session.flush()
+
+    rows = []
+    for item in plan["items"]:
+        rule = by_id[item["rule_id"]]
+        kind, name = rule_destination(rule)
+        status, reason, amount = item["status"], item["reason"], item["allocated_kobo"]
+
+        if status == "allocated" and rule.wallet_id:
+            wallet = db.session.get(Wallet, rule.wallet_id)
+            post_journal(f"split-{execution.id}-rule-{rule.id}", "wallet_allocation",
+                         f"{rule.label} to {name}",
+                         [(salary_account.id, -amount), (wallet.ledger_account_id, amount)])
+        elif status == "allocated":
+            ben = db.session.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
+            reference = f"ps-split-{execution.id:06d}-rule-{rule.id:06d}"
+            try:
+                if ben is None or not ben.recipient_code:
+                    raise paystack.PaystackError("Beneficiary is not available.")
+                result = paystack.send_transfer(amount, ben.recipient_code, reference, rule.label)
+                status = "success" if result == "success" else "pending"
+                post_journal(reference, "beneficiary_transfer", f"{rule.label} to {name}",
+                             [(salary_account.id, -amount),
+                              (get_system_account("external_out").id, amount)])
+            except paystack.PaystackError as error:
+                status, reason, amount = "failed", str(error)[:100], 0
+
+        rows.append(ExecutionItem(
+            execution_id=execution.id, rule_label=rule.label,
+            destination=f"{kind}: {name}", requested_kobo=item["requested_kobo"],
+            allocated_kobo=amount, status=status, reason=reason))
+
+    db.session.add_all(rows)
+    done = [r for r in rows if r.status in ("allocated", "success", "pending")]
+    execution.allocated_kobo = sum(r.allocated_kobo for r in done)
+    execution.remaining_kobo = payment.amount_kobo - execution.allocated_kobo
+    if not rows:
+        execution.status = "no_rules"
+    elif len(done) == len(rows):
+        execution.status = "successful"
+    elif done:
+        execution.status = "partially_completed"
+    else:
+        execution.status = "failed"
+    db.session.commit()
+    return execution
+
+
+@app.route("/kyc", methods=["GET", "POST"])
+@login_required
+def kyc():
+    user = current_user()
+    if request.method == "POST":
+        id_type = request.form.get("id_type")
+        number = request.form.get("number", "").strip()
+        try:
+            if id_type not in ("bvn", "nin"):
+                raise ValueError("Choose BVN or NIN.")
+            if not (number.isdigit() and len(number) == 11):
+                raise ValueError("BVN and NIN are exactly 11 digits.")
+            entity = dojah.lookup_bvn(number) if id_type == "bvn" else dojah.lookup_nin(number)
+            full_name = f"{entity.get('first_name', '')} {entity.get('last_name', '')}".strip()
+            user.kyc_status = "approved"
+            user.kyc_last4 = number[-4:]
+            user.kyc_name = full_name or None
+            db.session.commit()
+            flash("Identity verified.")
+            return redirect(url_for("dashboard"))
+        except (ValueError, dojah.DojahError) as error:
+            flash(str(error))
+            return redirect(url_for("kyc"))
+    return render_template("kyc.html", user=user)
+
+
+@app.route("/rules")
+@login_required
+def rules_list():
+    user = current_user()
+    items = Rule.query.filter_by(user_id=user.id).order_by(Rule.priority, Rule.id).all()
+    rows = [{"rule": r, "dest": rule_destination(r)} for r in items]
+    return render_template("rules.html", user=user, rows=rows)
+
+
+@app.route("/rules/new", methods=["GET", "POST"])
+@login_required
+def rule_new():
+    user = current_user()
+    wallets = Wallet.query.filter_by(user_id=user.id).all()
+    bens = Beneficiary.query.filter_by(user_id=user.id).all()
+    if request.method == "POST":
+        label = request.form.get("label", "").strip()
+        dest = request.form.get("destination", "")
+        method = request.form.get("method")
+        raw = request.form.get("value", "").strip()
+        try:
+            priority = int(request.form.get("priority", "1"))
+        except ValueError:
+            priority = 0
+        try:
+            if not label:
+                raise ValueError("Give the rule a name.")
+            if not 1 <= priority <= 10:
+                raise ValueError("Priority must be from 1 to 10.")
+            kind, _, ident = dest.partition(":")
+            if not ident.isdigit():
+                raise ValueError("Choose a destination.")
+            ident = int(ident)
+            wallet_id = beneficiary_id = None
+            if kind == "w" and any(w.id == ident for w in wallets):
+                wallet_id = ident
+            elif kind == "b" and any(b.id == ident for b in bens):
+                beneficiary_id = ident
+            else:
+                raise ValueError("Choose a destination.")
+            if Rule.query.filter_by(user_id=user.id, wallet_id=wallet_id,
+                                    beneficiary_id=beneficiary_id).first():
+                raise ValueError("That destination already has a rule.")
+            if method == "percent":
+                if not (raw.isdigit() and 1 <= int(raw) <= 100):
+                    raise ValueError("Percent must be a whole number from 1 to 100.")
+                value = int(raw)
+                used = sum(r.value for r in Rule.query.filter_by(
+                    user_id=user.id, rule_type="percent", is_active=True))
+                if used + value > 100:
+                    raise ValueError("Your percentage rules would add up to more than 100%.")
+            elif method == "fixed":
+                value = naira_to_kobo(raw)
+            else:
+                raise ValueError("Choose fixed amount or percentage.")
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("rule_new"))
+
+        db.session.add(Rule(user_id=user.id, wallet_id=wallet_id,
+                            beneficiary_id=beneficiary_id, label=label,
+                            rule_type=method, value=value, priority=priority))
+        db.session.commit()
+        flash("Rule created.")
+        return redirect(url_for("rules_list"))
+    return render_template("rule_new.html", user=user, wallets=wallets, bens=bens)
+
+
+@app.route("/rules/<int:rule_id>/toggle", methods=["POST"])
+@login_required
+def rule_toggle(rule_id):
+    rule = Rule.query.filter_by(id=rule_id, user_id=session["user_id"]).first_or_404()
+    rule.is_active = not rule.is_active
+    db.session.commit()
+    return redirect(url_for("rules_list"))
+
+
+@app.route("/rules/<int:rule_id>/delete", methods=["POST"])
+@login_required
+def rule_delete(rule_id):
+    rule = Rule.query.filter_by(id=rule_id, user_id=session["user_id"]).first_or_404()
+    db.session.delete(rule)
+    db.session.commit()
+    return redirect(url_for("rules_list"))
+
+
+@app.route("/salary", methods=["GET", "POST"])
+@login_required
+def salary():
+    user = current_user()
+    if request.method == "POST":
+        try:
+            amount = naira_to_kobo(request.form.get("amount", ""))
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("salary"))
+        reference = f"sim-{uuid.uuid4().hex[:16]}"
+        payment = SalaryPayment(user_id=user.id, amount_kobo=amount,
+                                reference=reference, source="simulated")
+        db.session.add(payment)
+        db.session.flush()
+        post_journal(f"salary-{reference}", "salary_in",
+                     "Salary received (simulated pay-in)",
+                     [(get_system_account("external_in").id, -amount),
+                      (get_salary_account(user.id).id, amount)])
+        db.session.commit()
+        try:
+            run_split(user, payment, "auto")
+            flash("Salary received and split.")
+        except ValueError as error:
+            db.session.rollback()
+            flash(f"Salary received. {error}")
+        return redirect(url_for("salary"))
+
+    payments = (SalaryPayment.query.filter_by(user_id=user.id)
+                .order_by(SalaryPayment.id.desc()).all())
+    executions = {e.salary_payment_id: e
+                  for e in SplitExecution.query.filter_by(user_id=user.id).all()}
+    return render_template("salary.html", user=user, payments=payments,
+                           executions=executions)
+
+
+@app.route("/salary/<int:payment_id>/run", methods=["POST"])
+@login_required
+def salary_run(payment_id):
+    user = current_user()
+    payment = SalaryPayment.query.filter_by(id=payment_id, user_id=user.id).first_or_404()
+    try:
+        run_split(user, payment, "manual")
+        flash("Split completed.")
+    except ValueError as error:
+        db.session.rollback()
+        flash(str(error))
+    return redirect(url_for("salary"))
+
+
+def user_ledger_rows(user):
+    salary_account = get_salary_account(user.id)
+    return (db.session.query(LedgerEntry, Journal)
+            .join(Journal, Journal.id == LedgerEntry.journal_id)
+            .filter(LedgerEntry.account_id == salary_account.id)
+            .order_by(LedgerEntry.id.desc()).all())
+
+
+@app.route("/transactions")
+@login_required
+def transactions():
+    user = current_user()
+    return render_template("transactions.html", user=user, rows=user_ledger_rows(user))
+
+
+@app.route("/transactions.csv")
+@login_required
+def transactions_csv():
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Reference", "Description", "Type", "Date", "Amount (NGN)"])
+    for entry, journal in user_ledger_rows(current_user()):
+        whole, cents = divmod(abs(entry.amount_kobo), 100)
+        sign = "-" if entry.amount_kobo < 0 else ""
+        description = journal.description or ""
+        if description[:1] in ("=", "+", "-", "@"):
+            description = "'" + description
+        writer.writerow([journal.reference, description, journal.kind,
+                         entry.created_at.strftime("%Y-%m-%d %H:%M"),
+                         f"{sign}{whole}.{cents:02d}"])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition":
+                             "attachment; filename=paysplit-statement.csv"})
 
 
 if __name__ == "__main__":

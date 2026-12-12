@@ -61,3 +61,7 @@ table.list { width: 100%; border-collapse: collapse; }
 .chip { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; background: #fff; }
 .ok { color: var(--success); font-weight: 600; }
 .btn.outline { background: #fff; color: var(--blue); border: 1px solid var(--blue); }
+
+.bad { color: var(--danger); font-weight: 600; }
+form.inline { display: inline; }
+.btn.ghost-dark { background: #fff; color: var(--ink); border: 1px solid var(--line); }

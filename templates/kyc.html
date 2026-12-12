@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Verify identity - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <form method="POST" class="form-card">
+    <h1>Verify your identity</h1>
+    {% if user.kyc_status == 'approved' %}
+      <p class="ok">&#10003; Verified as {{ user.kyc_name }} (ID ending {{ user.kyc_last4 }})</p>
+    {% endif %}
+    <div class="field"><label for="id_type">ID type</label>
+      <select id="id_type" name="id_type"><option value="bvn">BVN</option><option value="nin">NIN</option></select></div>
+    <div class="field"><label for="number">11-digit number</label>
+      <input id="number" name="number" inputmode="numeric" maxlength="11" required></div>
+    <p class="muted">Sandbox test values: BVN 22222222222, NIN 70123456789. Only the last 4 digits are stored.</p>
+    <button class="btn" type="submit">Verify</button>
+  </form>
+</main>
+{% endblock %}

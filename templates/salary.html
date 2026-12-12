@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Receive salary - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <div class="page-head"><div><h1>Receive salary (test)</h1>
+    <span class="muted">Simulated pay-in: no real money moves into your account</span></div></div>
+  <form method="POST" class="form-card" style="margin-bottom:24px">
+    <div class="field"><label for="amount">Salary amount (₦)</label>
+      <input id="amount" name="amount" inputmode="decimal" placeholder="e.g 600,000" required></div>
+    <button class="btn" type="submit">Receive salary and split</button>
+  </form>
+
+  {% for p in payments %}
+  {% set ex = executions.get(p.id) %}
+  <section class="panel">
+    <strong>{{ p.amount_kobo | naira }}</strong>
+    <span class="muted"> {{ p.created_at.strftime('%b %d %Y %H:%M') }} UTC &middot; {{ p.reference }}</span>
+    {% if ex %}
+      <p>Split ({{ ex.trigger }}): <strong>{{ ex.status.replace('_', ' ') }}</strong>
+         &middot; allocated {{ ex.allocated_kobo | naira }} &middot; remaining {{ ex.remaining_kobo | naira }}</p>
+      <div class="table-wrap"><table class="list">
+        <thead><tr><th>Rule</th><th>Destination</th><th>Requested</th><th>Sent</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for i in ex.items %}
+          <tr><td>{{ i.rule_label }}</td><td>{{ i.destination }}</td>
+              <td>{{ i.requested_kobo | naira }}</td><td>{{ i.allocated_kobo | naira }}</td>
+              <td>{{ i.status.replace('_', ' ') }}{% if i.reason %} ({{ i.reason.replace('_', ' ') }}){% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    {% else %}
+      <form method="POST" action="{{ url_for('salary_run', payment_id=p.id) }}">
+        <button class="btn" type="submit">Run split now</button>
+      </form>
+    {% endif %}
+  </section>
+  {% else %}
+  <div class="empty"><strong>No salary received yet</strong>Enter an amount above to simulate your salary arriving.</div>
+  {% endfor %}
+</main>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Transactions - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <div class="page-head">
+    <div><h1>Transactions</h1><span class="muted">Dashboard / Transactions</span></div>
+    <div><a class="btn ghost-dark" href="{{ url_for('salary') }}">Receive salary (test)</a>
+         <a class="btn" href="{{ url_for('transactions_csv') }}">Export Statement CSV</a></div>
+  </div>
+  {% if rows %}
+  <div class="table-wrap"><table class="list">
+    <thead><tr><th>Reference</th><th>Description</th><th>Type</th><th>Date</th><th>Amount</th></tr></thead>
+    <tbody>
+    {% for entry, journal in rows %}
+      <tr><td>{{ journal.reference }}</td><td>{{ journal.description }}</td>
+          <td><span class="chip">{{ journal.kind.replace('_', ' ') }}</span></td>
+          <td>{{ entry.created_at.strftime('%b %d %Y %H:%M') }}</td>
+          <td class="{{ 'ok' if entry.amount_kobo > 0 else 'bad' }}">{{ entry.amount_kobo | naira }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="empty"><strong>No transactions available</strong>Receive a salary to see activity here.</div>
+  {% endif %}
+</main>
+{% endblock %}
