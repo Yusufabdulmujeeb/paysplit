@@ -10,6 +10,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
 load_dotenv()
 
+
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-later")
 database_url = os.environ.get("DATABASE_URL", "").strip().strip("'\"")
@@ -61,6 +62,7 @@ class Rule(db.Model):
     value = db.Column(db.BigInteger, nullable=False)         # 10 (percent) or kobo (fixed)
     priority = db.Column(db.Integer, default=1)
     is_active = db.Column(db.Boolean, default=True)
+
 
 
 class Transaction(db.Model):
@@ -180,6 +182,7 @@ def login_required(view):
     return wrapped
 
 BENEFICIARY_CATEGORIES = ["Family", "Personal", "Rent", "Utilities", "Education", "Bills", "Other"]
+
 
 
 @app.template_filter("mask")
@@ -396,9 +399,28 @@ def beneficiary_new():
 
 @app.route("/health")
 def health():
-    return {"status": "ok",
-            "paystack_configured": bool(os.environ.get("PAYSTACK_SECRET_KEY"))}
+    return {
+        "status": "ok",
+        "paystack_configured": bool(os.environ.get("PAYSTACK_SECRET_KEY")),
+        "dojah_configured": bool(os.environ.get("DOJAH_SECRET_KEY")
+                                 and os.environ.get("DOJAH_APP_ID")),
+    }
 
 
 if __name__ == "__main__":
     app.run(debug=True)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
