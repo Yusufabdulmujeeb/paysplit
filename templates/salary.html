@@ -19,12 +19,14 @@
       <p>Split ({{ ex.trigger }}): <strong>{{ ex.status.replace('_', ' ') }}</strong>
          &middot; allocated {{ ex.allocated_kobo | naira }} &middot; remaining {{ ex.remaining_kobo | naira }}</p>
       <div class="table-wrap"><table class="list">
-        <thead><tr><th>Rule</th><th>Destination</th><th>Requested</th><th>Sent</th><th>Status</th></tr></thead>
+        <thead><tr><th>Rule</th><th>Destination</th><th>Requested</th><th>Sent</th><th>Status</th><th>Receipt</th></tr></thead>
         <tbody>
         {% for i in ex.items %}
           <tr><td>{{ i.rule_label }}</td><td>{{ i.destination }}</td>
               <td>{{ i.requested_kobo | naira }}</td><td>{{ i.allocated_kobo | naira }}</td>
-              <td>{{ i.status.replace('_', ' ') }}{% if i.reason %} ({{ i.reason.replace('_', ' ') }}){% endif %}</td></tr>
+              <td>{{ i.status.replace('_', ' ') }}{% if i.reason %} ({{ i.reason.replace('_', ' ') }}){% endif %}</td>
+              <td>{% if i.reference and i.allocated_kobo %}<a href="{{ url_for('receipt', item_id=i.id) }}">Receipt</a>{% else %}-{% endif %}</td>
+            </tr>
         {% endfor %}
         </tbody>
       </table></div>

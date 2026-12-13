@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Notifications - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <div class="page-head"><div><h1>Notifications</h1><span class="muted">Dashboard / Notifications</span></div></div>
+  {% if rows %}
+  <section class="panel">
+    {% for n, is_new in rows %}
+      <p><strong>{{ n.message }}</strong>{% if is_new %} <span class="chip">New</span>{% endif %}<br>
+         <small class="muted">{{ n.created_at.strftime('%b %d, %Y %H:%M') }} UTC</small></p>
+    {% endfor %}
+  </section>
+  {% else %}
+  <div class="empty"><strong>No notifications yet</strong>Updates about your splits and transfers will show here.</div>
+  {% endif %}
+</main>
+{% endblock %}

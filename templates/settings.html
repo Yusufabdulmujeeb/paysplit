@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Settings - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <div class="page-head"><div><h1>Settings</h1><span class="muted">Dashboard / Settings</span></div></div>
+  <div class="two-col">
+    <section class="panel" style="margin:0">
+      <h2>{{ user.name }}</h2>
+      <p class="muted">{{ user.email }}</p>
+      <p>KYC: <strong>{{ user.kyc_status.replace('_', ' ') }}</strong>{% if user.kyc_last4 %} (ID ending {{ user.kyc_last4 }}){% endif %}</p>
+      {% if user.kyc_status != 'approved' %}<p><a class="btn" href="{{ url_for('kyc') }}">Verify identity</a></p>{% endif %}
+      <p>Next expected salary: <strong>{{ next_date.strftime('%b %d, %Y') if next_date else 'not set' }}</strong><br>
+         <small class="muted">An estimate, not a confirmed payment.</small></p>
+      <a class="btn outline" href="{{ url_for('logout') }}">Sign out</a>
+    </section>
+    <div class="stack">
+      <form method="POST" class="form-card">
+        <input type="hidden" name="action" value="profile">
+        <h2>Personal details</h2>
+        <div class="field"><label for="name">Full name</label>
+          <input id="name" name="name" value="{{ user.name }}" required></div>
+        <div class="field"><label for="salary_day">Expected payday (day of month, 1 to 31)</label>
+          <input id="salary_day" name="salary_day" type="number" min="1" max="31" value="{{ user.salary_day or '' }}"></div>
+        <button class="btn" type="submit">Save</button>
+      </form>
+      <form method="POST" class="form-card">
+        <input type="hidden" name="action" value="password">
+        <h2>Security</h2>
+        <div class="field"><label for="current">Current password</label>
+          <input id="current" name="current" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="new">New password (8+ characters)</label>
+          <input id="new" name="new" type="password" autocomplete="new-password" required></div>
+        <div class="field"><label for="confirm">Confirm new password</label>
+          <input id="confirm" name="confirm" type="password" autocomplete="new-password" required></div>
+        <button class="btn outline" type="submit">Change password</button>
+      </form>
+    </div>
+  </div>
+</main>
+{% endblock %}

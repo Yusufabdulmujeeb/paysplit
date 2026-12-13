@@ -28,14 +28,33 @@
   <div>
     <span>Salary Account Balance</span>
     <div class="balance">{{ balance | naira }}</div>
+    <small class="muted">{{ user.name }}{% if user.kyc_status == 'approved' %} &middot; Verified (ID ending {{ user.kyc_last4 }}){% endif %}</small>
   </div>
-  <div class="kpi"><span>Split Allocation</span><div class="balance">₦0.00</div><small>No set rule</small></div>
-  <div class="kpi"><span>Total in Wallets</span><div class="balance">₦0.00</div><small>No wallet created</small></div>
-  <div class="kpi"><span>Expected Next Split Run</span><div class="balance">-</div><small>Fund status: Unavailable</small></div>
+  <div class="kpi"><span>Last Split Allocation</span><div class="balance">{{ last_allocated | naira }}</div>
+    <small>{{ rules_count }} active rule{{ '' if rules_count == 1 else 's' }}</small></div>
+  <div class="kpi"><span>Total in Wallets</span><div class="balance">{{ wallet_total | naira }}</div>
+    <small>{{ wallet_count }} wallet{{ '' if wallet_count == 1 else 's' }}</small></div>
+  <div class="kpi"><span>Expected Next Salary</span>
+    <div class="balance">{{ next_date.strftime('%b %d, %Y') if next_date else '-' }}</div>
+    <small>{{ 'Expected date, not confirmed' if next_date else 'Set your salary day in Settings' }}</small></div>
 </section>
 
 <section class="panel">
   <h2>Recent Activity &amp; Splits</h2>
+  {% if recent %}
+  <div class="table-wrap"><table class="list">
+    <thead><tr><th>Destination / Rule</th><th>Date</th><th>Status</th><th>Amount</th></tr></thead>
+    <tbody>
+    {% for item, ex in recent %}
+      <tr><td>{{ item.destination }}<br><small class="muted">{{ item.rule_label }}</small></td>
+          <td>{{ ex.created_at.strftime('%b %d, %Y') }}</td>
+          <td>{{ item.status.replace('_', ' ') }}</td>
+          <td>{{ item.allocated_kobo | naira }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
   <div class="empty"><strong>No activity yet</strong>Activities will be displayed here.</div>
+  {% endif %}
 </section>
 {% endblock %}

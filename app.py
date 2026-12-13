@@ -6,10 +6,15 @@ import dojah
 from flask import Flask, render_template, request, redirect, url_for, flash, session, Response
 import os
 
+import calendar
+import mailer
+
 import paystack
 from decimal import Decimal, InvalidOperation
 from functools import wraps
-from datetime import datetime
+import calendar
+import mailer
+from datetime import datetime, date
 from flask import Flask, render_template, request, redirect, url_for, flash, session
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -45,6 +50,7 @@ class User(db.Model):
     kyc_status = db.Column(db.String(20), default="not_started")
     kyc_last4 = db.Column(db.String(4))
     kyc_name = db.Column(db.String(150))
+    salary_day = db.Column(db.Integer)
 
 
 class Beneficiary(db.Model):
@@ -163,6 +169,25 @@ class ExecutionItem(db.Model):
     allocated_kobo = db.Column(db.BigInteger, default=0)
     status = db.Column(db.String(30))
     reason = db.Column(db.String(100))
+    reference = db.Column(db.String(64))
+
+class Notification(db.Model):
+    __tablename__ = "notifications"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    message = db.Column(db.String(300), nullable=False)
+    is_read = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class AuditLog(db.Model):
+    __tablename__ = "audit_log"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    action = db.Column(db.String(50), nullable=False)
+    detail = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
 
 def get_system_account(kind):
     account = LedgerAccount.query.filter_by(kind=kind, user_id=None).first()
@@ -232,7 +257,36 @@ def login_required(view):
 
 BENEFICIARY_CATEGORIES = ["Family", "Personal", "Rent", "Utilities", "Education", "Bills", "Other"]
 
+def audit(user_id, action, detail=""):
+    db.session.add(AuditLog(user_id=user_id, action=action, detail=detail[:200]))
 
+
+def notify(user_id, message):
+    db.session.add(Notification(user_id=user_id, message=message[:300]))
+
+
+def next_expected_date(day):
+    if not day:
+        return None
+    today = date.today()
+    year, month = today.year, today.month
+    for _ in range(2):
+        last = calendar.monthrange(year, month)[1]
+        candidate = date(year, month, min(day, last))
+        if candidate >= today:
+            return candidate
+        month += 1
+        if month == 13:
+            month, year = 1, year + 1
+    return candidate
+
+
+@app.context_processor
+def inject_unread():
+    uid = session.get("user_id")
+    if not uid:
+        return {}
+    return {"unread_count": Notification.query.filter_by(user_id=uid, is_read=False).count()}
 
 @app.template_filter("mask")
 def mask(account_number):
@@ -310,15 +364,30 @@ def logout():
 @app.route("/dashboard")
 @login_required
 def dashboard():
-    user = db.session.get(User, session["user_id"])
-    salary = get_salary_account(user.id)
+    user = current_user()
+    salary_account = get_salary_account(user.id)
     db.session.commit()
-    balance = get_balance(salary.id)
+    balance = get_balance(salary_account.id)
+
+    wallets = Wallet.query.filter_by(user_id=user.id).all()
+    wallet_total = sum(get_balance(w.ledger_account_id) for w in wallets)
+    last = (SplitExecution.query.filter_by(user_id=user.id)
+            .order_by(SplitExecution.id.desc()).first())
+    rules_count = Rule.query.filter_by(user_id=user.id, is_active=True).count()
+    recent = (db.session.query(ExecutionItem, SplitExecution)
+              .join(SplitExecution, SplitExecution.id == ExecutionItem.execution_id)
+              .filter(SplitExecution.user_id == user.id)
+              .order_by(ExecutionItem.id.desc()).limit(5).all())
 
     now = datetime.utcnow()
     hour = (now.hour + 1) % 24  # Lagos is UTC+1
     greeting = "Good Morning" if hour < 12 else "Good Afternoon" if hour < 17 else "Good Evening"
-    return render_template("dashboard.html", user=user, balance=balance, greeting=greeting, today=now.strftime("%A, %B %d, %Y"))
+    return render_template(
+        "dashboard.html", user=user, balance=balance, greeting=greeting,
+        today=now.strftime("%A, %B %d, %Y"), wallet_total=wallet_total,
+        wallet_count=len(wallets), last_allocated=last.allocated_kobo if last else 0,
+        rules_count=rules_count, recent=recent,
+        next_date=next_expected_date(user.salary_day))
 
 
 
@@ -451,8 +520,8 @@ def health():
     return {
         "status": "ok",
         "paystack_configured": bool(os.environ.get("PAYSTACK_SECRET_KEY")),
-        "dojah_configured": bool(os.environ.get("DOJAH_SECRET_KEY")
-                                 and os.environ.get("DOJAH_APP_ID")),
+        "dojah_configured": bool(os.environ.get("DOJAH_SECRET_KEY") and os.environ.get("DOJAH_APP_ID")),
+        "email_configured": bool(os.environ.get("SMTP_PASSWORD")),
     }
 
 
@@ -462,7 +531,6 @@ def rule_destination(rule):
         return ("Wallet", wallet.name if wallet else "Deleted wallet")
     ben = db.session.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
     return ("Beneficiary", ben.name if ben else "Deleted beneficiary")
-
 
 def run_split(user, payment, trigger):
     if user.kyc_status != "approved":
@@ -487,33 +555,36 @@ def run_split(user, payment, trigger):
         rule = by_id[item["rule_id"]]
         kind, name = rule_destination(rule)
         status, reason, amount = item["status"], item["reason"], item["allocated_kobo"]
+        ref = None
 
         if status == "allocated" and rule.wallet_id:
             wallet = db.session.get(Wallet, rule.wallet_id)
-            post_journal(f"split-{execution.id}-rule-{rule.id}", "wallet_allocation",
-                         f"{rule.label} to {name}",
+            ref = f"split-{execution.id}-rule-{rule.id}"
+            post_journal(ref, "wallet_allocation", f"{rule.label} to {name}",
                          [(salary_account.id, -amount), (wallet.ledger_account_id, amount)])
         elif status == "allocated":
             ben = db.session.get(Beneficiary, rule.beneficiary_id) if rule.beneficiary_id else None
-            reference = f"ps-split-{execution.id:06d}-rule-{rule.id:06d}"
+            ref = f"ps-split-{execution.id:06d}-rule-{rule.id:06d}"
             try:
                 if ben is None or not ben.recipient_code:
                     raise paystack.PaystackError("Beneficiary is not available.")
-                result = paystack.send_transfer(amount, ben.recipient_code, reference, rule.label)
+                result = paystack.send_transfer(amount, ben.recipient_code, ref, rule.label)
                 status = "success" if result == "success" else "pending"
-                post_journal(reference, "beneficiary_transfer", f"{rule.label} to {name}",
+                post_journal(ref, "beneficiary_transfer", f"{rule.label} to {name}",
                              [(salary_account.id, -amount),
                               (get_system_account("external_out").id, amount)])
             except paystack.PaystackError as error:
-                status, reason, amount = "failed", str(error)[:100], 0
+                status, reason, amount, ref = "failed", str(error)[:100], 0, None
 
         rows.append(ExecutionItem(
             execution_id=execution.id, rule_label=rule.label,
             destination=f"{kind}: {name}", requested_kobo=item["requested_kobo"],
-            allocated_kobo=amount, status=status, reason=reason))
+            allocated_kobo=amount, status=status, reason=reason, reference=ref))
 
     db.session.add_all(rows)
     done = [r for r in rows if r.status in ("allocated", "success", "pending")]
+    failed = [r for r in rows if r.status == "failed"]
+    skipped = [r for r in rows if r.status == "skipped"]
     execution.allocated_kobo = sum(r.allocated_kobo for r in done)
     execution.remaining_kobo = payment.amount_kobo - execution.allocated_kobo
     if not rows:
@@ -524,7 +595,22 @@ def run_split(user, payment, trigger):
         execution.status = "partially_completed"
     else:
         execution.status = "failed"
+
+    summary = (f"Salary of {naira(payment.amount_kobo)} was split "
+               f"({execution.status.replace('_', ' ')}): {naira(execution.allocated_kobo)} "
+               f"allocated, {naira(execution.remaining_kobo)} remaining.")
+    notify(user.id, summary)
+    lines = [summary]
+    for r in failed:
+        text = f"Transfer failed for {r.destination}: {r.reason}"
+        notify(user.id, text)
+        lines.append(text)
+    for r in skipped:
+        lines.append(f"Skipped: {r.rule_label} ({(r.reason or '').replace('_', ' ')})")
+    audit(user.id, "split_run", f"payment {payment.id}, {trigger}, {execution.status}")
     db.session.commit()
+
+    mailer.send_email_async(user.email, "PaySplit: your salary was split", "\n".join(lines))
     return execution
 
 
@@ -545,6 +631,8 @@ def kyc():
             user.kyc_status = "approved"
             user.kyc_last4 = number[-4:]
             user.kyc_name = full_name or None
+            audit(user.id, "kyc_approved", f"ID ending {number[-4:]}")
+            notify(user.id, "Your identity was verified. You can now split and send money.")
             db.session.commit()
             flash("Identity verified.")
             return redirect(url_for("dashboard"))
@@ -616,6 +704,7 @@ def rule_new():
         db.session.add(Rule(user_id=user.id, wallet_id=wallet_id,
                             beneficiary_id=beneficiary_id, label=label,
                             rule_type=method, value=value, priority=priority))
+        audit(user.id, "rule_created", label)
         db.session.commit()
         flash("Rule created.")
         return redirect(url_for("rules_list"))
@@ -636,6 +725,7 @@ def rule_toggle(rule_id):
 def rule_delete(rule_id):
     rule = Rule.query.filter_by(id=rule_id, user_id=session["user_id"]).first_or_404()
     db.session.delete(rule)
+    audit(rule.user_id, "rule_deleted", rule.label)
     db.session.commit()
     return redirect(url_for("rules_list"))
 
@@ -724,6 +814,72 @@ def transactions_csv():
                     headers={"Content-Disposition":
                              "attachment; filename=paysplit-statement.csv"})
 
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings():
+    user = current_user()
+    if request.method == "POST":
+        action = request.form.get("action")
+        try:
+            if action == "profile":
+                name = request.form.get("name", "").strip()
+                raw_day = request.form.get("salary_day", "").strip()
+                if not name:
+                    raise ValueError("Name cannot be empty.")
+                day = None
+                if raw_day:
+                    if not (raw_day.isdigit() and 1 <= int(raw_day) <= 31):
+                        raise ValueError("Salary day must be from 1 to 31.")
+                    day = int(raw_day)
+                user.name = name[:100]
+                user.salary_day = day
+                audit(user.id, "profile_update")
+                db.session.commit()
+                flash("Settings saved.")
+            elif action == "password":
+                current = request.form.get("current", "")
+                new = request.form.get("new", "")
+                confirm = request.form.get("confirm", "")
+                if not check_password_hash(user.password_hash, current):
+                    raise ValueError("Current password is wrong.")
+                if len(new) < 8:
+                    raise ValueError("New password must be at least 8 characters.")
+                if new != confirm:
+                    raise ValueError("New passwords do not match.")
+                user.password_hash = generate_password_hash(new)
+                audit(user.id, "password_change")
+                db.session.commit()
+                flash("Password changed.")
+        except ValueError as error:
+            flash(str(error))
+        return redirect(url_for("settings"))
+    return render_template("settings.html", user=user,
+                           next_date=next_expected_date(user.salary_day))
+
+
+@app.route("/notifications")
+@login_required
+def notifications():
+    user = current_user()
+    items = (Notification.query.filter_by(user_id=user.id)
+             .order_by(Notification.id.desc()).limit(50).all())
+    rows = [(n, not n.is_read) for n in items]
+    for n in items:
+        n.is_read = True
+    db.session.commit()
+    return render_template("notifications.html", user=user, rows=rows)
+
+
+@app.route("/receipt/<int:item_id>")
+@login_required
+def receipt(item_id):
+    user = current_user()
+    row = (db.session.query(ExecutionItem, SplitExecution)
+           .join(SplitExecution, SplitExecution.id == ExecutionItem.execution_id)
+           .filter(ExecutionItem.id == item_id, SplitExecution.user_id == user.id)
+           .first_or_404())
+    return render_template("receipt.html", user=user, item=row[0], execution=row[1])
 
 if __name__ == "__main__":
     app.run(debug=True)

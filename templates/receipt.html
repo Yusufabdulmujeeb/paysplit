@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Receipt - Paysplit{% endblock %}
+{% block content %}
+<main class="page">
+  <section class="form-card">
+    <p class="brand"><span class="brand-mark"></span> Paysplit receipt</p>
+    <h1>{{ item.allocated_kobo | naira }}</h1>
+    <p class="ok">{{ item.status.replace('_', ' ') | capitalize }}</p>
+    <table class="list">
+      <tr><th>Reference</th><td>{{ item.reference or '-' }}</td></tr>
+      <tr><th>Destination</th><td>{{ item.destination }}</td></tr>
+      <tr><th>Rule</th><td>{{ item.rule_label }}</td></tr>
+      <tr><th>Requested</th><td>{{ item.requested_kobo | naira }}</td></tr>
+      <tr><th>Sent</th><td>{{ item.allocated_kobo | naira }}</td></tr>
+      <tr><th>Date</th><td>{{ execution.created_at.strftime('%b %d, %Y %H:%M') }} UTC</td></tr>
+      <tr><th>Split run</th><td>#{{ execution.id }} ({{ execution.trigger }})</td></tr>
+    </table>
+    <p><button class="btn no-print" onclick="window.print()">Print / Save as PDF</button>
+       <a class="no-print" href="{{ url_for('salary') }}">Back</a></p>
+  </section>
+</main>
+{% endblock %}

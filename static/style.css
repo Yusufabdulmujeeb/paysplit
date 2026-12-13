@@ -68,3 +68,8 @@ form.inline { display: inline; }
 
 .form-card { margin-top: 40px; }
 .form-card .brand { margin: 0 0 16px; }
+
+.two-col { display: grid; grid-template-columns: 1fr 1.6fr; gap: 20px; align-items: start; }
+.stack .form-card { max-width: none; margin: 0 0 20px; }
+@media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }
+@media print { .topnav, .no-print, .flash { display: none; } }
