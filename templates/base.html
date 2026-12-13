@@ -21,7 +21,8 @@
     
     <div class="navright">
       <a href="{{ url_for('notifications') }}">Notifications{% if unread_count %} ({{ unread_count }}){% endif %}</a>
-      <a href="{{ url_for('settings') }}" class="userchip">{{ user.name if user else 'Settings' }}</a>
+      <a href="{{ url_for('settings') }}">Settings</a>
+      <span class="userchip">{{ user.name if user else '' }}</span>
       <a href="{{ url_for('logout') }}">Log out</a>
     </div>
   </header>
