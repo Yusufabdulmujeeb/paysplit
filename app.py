@@ -475,8 +475,10 @@ def beneficiary_new():
         flash(str(error))
         return redirect(url_for("beneficiaries"))
 
-    form = {"bank_code": "", "account_number": "", "category": "", "narration": ""}
+    form = {"bank_code": "", "account_number": "", "category": "",
+            "narration": "", "manual_name": ""}
     resolved = None
+    manual_allowed = False
 
     if request.method == "POST":
         form = {key: request.form.get(key, "").strip() for key in form}
@@ -494,17 +496,29 @@ def beneficiary_new():
                                            account_number=form["account_number"]).first():
                 raise ValueError("You already saved this account.")
 
-            resolved = paystack.resolve_account(form["account_number"], bank["code"])
+            try:
+                resolved = paystack.resolve_account(form["account_number"], bank["code"])
+            except paystack.ResolveLimitError:
+                if not paystack.is_test_mode():
+                    raise paystack.PaystackError("Bank lookup is unavailable. Try again later.")
+                manual_allowed = True
+                name = form["manual_name"]
+                if len(name) < 2:
+                    raise ValueError("The sandbox bank-lookup limit is reached for today. "
+                                     "Type the account name below to continue (test mode only).")
+                resolved = name[:100] + " (unverified, sandbox)"
 
             if request.form.get("action") == "save":
                 if request.form.get("confirmed_name") != resolved:
                     raise ValueError("Account details changed. Please verify again.")
-                code = paystack.create_recipient(resolved, form["account_number"], bank["code"])
+                code = paystack.create_recipient(resolved.replace(" (unverified, sandbox)", ""),
+                                                 form["account_number"], bank["code"])
                 db.session.add(Beneficiary(
                     user_id=user.id, name=resolved, category=form["category"],
                     bank_name=bank["name"], bank_code=bank["code"],
                     account_number=form["account_number"],
                     narration=form["narration"] or None, recipient_code=code))
+                audit(user.id, "beneficiary_added", f"{bank['name']} ending {form['account_number'][-4:]}")
                 db.session.commit()
                 flash(f"Beneficiary saved: {resolved}")
                 return redirect(url_for("beneficiaries"))
@@ -513,7 +527,8 @@ def beneficiary_new():
             resolved = None
 
     return render_template("beneficiary_new.html", user=user, banks=banks,
-                           categories=BENEFICIARY_CATEGORIES, form=form, resolved=resolved)
+                           categories=BENEFICIARY_CATEGORIES, form=form,
+                           resolved=resolved, manual_allowed=manual_allowed)
 
 @app.route("/health")
 def health():

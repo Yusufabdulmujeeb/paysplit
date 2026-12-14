@@ -21,6 +21,13 @@
              value="{{ form.account_number }}" required>
     </div>
 
+    {% if manual_allowed %}
+    <div class="field">
+      <label for="manual_name">Account name (sandbox limit reached: enter it yourself)</label>
+      <input id="manual_name" name="manual_name" maxlength="100" value="{{ form.manual_name }}">
+    </div>
+    {% endif %}
+
     {% if resolved %}
       <p class="ok" role="status">&#10003; {{ resolved }}</p>
       <input type="hidden" name="confirmed_name" value="{{ resolved }}">

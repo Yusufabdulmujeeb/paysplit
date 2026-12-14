@@ -4,6 +4,15 @@ import requests
 BASE = "https://api.paystack.co"
 _banks_cache = []
 
+_resolve_cache = {}
+
+
+class ResolveLimitError(Exception):
+    pass
+
+
+def is_test_mode():
+    return os.environ.get("PAYSTACK_SECRET_KEY", "").startswith("sk_test_")
 
 class PaystackError(Exception):
     pass
@@ -42,8 +51,17 @@ def list_banks():
 
 
 def resolve_account(account_number, bank_code):
-    data = _call("GET", "/bank/resolve",
-                 params={"account_number": account_number, "bank_code": bank_code})
+    key = (account_number, bank_code)
+    if key in _resolve_cache:
+        return _resolve_cache[key]
+    try:
+        data = _call("GET", "/bank/resolve",
+                     params={"account_number": account_number, "bank_code": bank_code})
+    except PaystackError as error:
+        if "daily limit" in str(error).lower():
+            raise ResolveLimitError(str(error))
+        raise
+    _resolve_cache[key] = data["account_name"]
     return data["account_name"]
 
 
