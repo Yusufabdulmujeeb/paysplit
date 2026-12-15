@@ -5,7 +5,7 @@ PaySplit splits a user's salary into wallets and bank beneficiaries using rules 
 - **Live app:** https://paysplit-1.onrender.com (the free tier sleeps, so the first load can take up to a minute)
 - **Health check:** https://paysplit-1.onrender.com/health
 - **Repository:** https://github.com/Yusufabdulmujeeb/paysplit
-- **Demo video:** [ADD VIDEO LINK HERE]
+- **Demo video:** https://recordit.dev/record/19f792ac-47ef-4e76-a6b7-ecec532b4b23
 
 ## Try it (sandbox values)
 
